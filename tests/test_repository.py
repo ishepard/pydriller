@@ -1,6 +1,8 @@
 import logging
 from datetime import datetime
 from pathlib import Path
+from shutil import copytree
+from subprocess import run
 import os
 import pytest
 import sys
@@ -230,6 +232,41 @@ def test_ignore_add_whitespaces_and_changed_file():
                              skip_whitespaces=True,
                              single="532068e9d64b8a86e07eea93de3a57bf9e5b4ae0").traverse_commits())[0]
     assert len(commit.modified_files) == 1
+
+
+def test_stats_after_traversal():
+    commits = list(Repository('test-repos/small_repo', only_no_merge=True).traverse_commits())
+    root, child = commits[:2]
+    assert (root.files, root.lines, root.insertions, root.deletions) == (2, 191, 191, 0)
+    assert (child.lines, child.files, child.insertions, child.deletions) == (4, 1, 0, 4)
+
+
+def test_stats_while_traversing_another_repository():
+    commits = Repository(['test-repos/small_repo', 'test-repos/branches_merged']).traverse_commits()
+    first = next(commits)
+    previous_lines = None
+    for commit in commits:
+        if commit.project_name == 'branches_merged':
+            previous_lines = first.lines
+    assert previous_lines == 191
+
+
+@pytest.mark.parametrize('redirect', [False, True])
+def test_stats_use_original_git_dir_after_traversal(tmp_path, redirect):
+    parent = copytree('test-repos/small_repo', tmp_path / 'parent')
+    child = copytree('test-repos/small_repo', parent / 'child')
+    run(['git', 'init', '--separate-git-dir', str(tmp_path / 'metadata')], cwd=child, check=True)
+    # The same commits appear as binary changes in the parent repository.
+    (parent / '.git/info/attributes').write_text('* -diff\n')
+    commits = list(Repository(str(child)).traverse_commits())
+
+    marker = child / '.git'
+    marker.rename(tmp_path / 'saved-marker')
+    if redirect:
+        marker.write_text('gitdir: ../.git\n')
+
+    assert commits[1].lines == 4
+    assert commits[0].lines == 191
 
 
 def test_ignore_whitespaces_in_stats():

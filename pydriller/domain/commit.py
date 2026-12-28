@@ -713,9 +713,20 @@ class Commit:
         if self._conf.get("skip_whitespaces"):
             options["w"] = True
 
+        # Traversal can clear the shared Git object or switch to another repository.
+        repo = self._c_object.repo
+        # GitPython can fall back to the current directory after a temporary clone is removed.
+        if not Path(repo.working_dir).is_dir() or not Path(repo.git_dir).is_dir():
+            raise AttributeError("Commit statistics are unavailable after the repository is removed")
+
+        # Pin this command to the original repository even if the worktree's .git file changes.
+        env = {"GIT_DIR": repo.git_dir}
+        if repo.working_tree_dir is not None:
+            env["GIT_WORK_TREE"] = repo.working_tree_dir
+
         if len(self.parents) == 0:
-            text = self._conf.get('git').repo.git.diff_tree(
-                self.hash, "--", numstat=True, root=True, **options
+            text = repo.git.diff_tree(
+                self.hash, "--", numstat=True, root=True, env=env, **options
             )
             text2 = ""
             for line in text.splitlines()[1:]:
@@ -723,9 +734,9 @@ class Commit:
                 text2 += "%s\t%s\t%s\n" % (insertions, deletions, filename)
             text = text2
         else:
-            text = self._conf.get('git').repo.git.diff(
+            text = repo.git.diff(
                 self._c_object.parents[0].hexsha, self._c_object.hexsha,
-                "--", numstat=True, root=True, **options
+                "--", numstat=True, root=True, env=env, **options
             )
 
         self._stats_cache = self._list_from_string(text)
